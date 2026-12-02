@@ -1,0 +1,70 @@
+diff --git a/web/src/apidocs/page.ts b/web/src/apidocs/page.ts
+index f363056..a8cc830 100644
+--- a/web/src/apidocs/page.ts
++++ b/web/src/apidocs/page.ts
+@@ -3,19 +3,22 @@
+  * (web/api-docs.html, a separate Vite entry: nothing here lands in the SPA bundle).
+  */
+ import { apiDocs as enStrings } from "@/i18n/locales/en.json";
+ import { apiDocs as ruStrings } from "@/i18n/locales/ru.json";
++import { apiDocs as zhStrings } from "@/i18n/locales/zh.json";
+ import { applyTheme, readStoredTheme } from "@/lib/theme";
+
+ export type DocsStrings = typeof enStrings;
+
+ /** Panel language: the stored choice (i18next key), else the browser language. */
+-export function docsLanguage(stored: string | null, navigatorLang: string): "en" | "ru" {
++export function docsLanguage(stored: string | null, navigatorLang: string): "en" | "ru" | "zh" {
+   const lang = (stored || navigatorLang || "en").toLowerCase();
++  if (lang.split(/[-_]/)[0] === "zh") return "zh";
+   return lang.startsWith("ru") ? "ru" : "en";
+ }
+
+-export function docsStrings(lang: "en" | "ru"): DocsStrings {
++export function docsStrings(lang: ReturnType<typeof docsLanguage>): DocsStrings {
++  if (lang === "zh") return { ...enStrings, ...zhStrings };
+   return lang === "ru" ? ruStrings : enStrings;
+ }
+
+ export function readCookie(name: string, cookie: string = document.cookie): string | null {
+diff --git a/web/src/i18n/index.ts b/web/src/i18n/index.ts
+index 2b04123..f4cd63c 100644
+--- a/web/src/i18n/index.ts
++++ b/web/src/i18n/index.ts
+@@ -3,17 +3,21 @@ import LanguageDetector from "i18next-browser-languagedetector";
+ import { initReactI18next } from "react-i18next";
+
+ import en from "@/i18n/locales/en.json";
+ import ru from "@/i18n/locales/ru.json";
++import zh from "@/i18n/locales/zh.json";
+
+-export const SUPPORTED_LANGUAGES = ["en", "ru"] as const;
++export const SUPPORTED_LANGUAGES = ["en", "ru", "zh"] as const;
+ export type Language = (typeof SUPPORTED_LANGUAGES)[number];
+
+-export const resources = { en: { translation: en }, ru: { translation: ru } } as const;
++export const resources = { en: { translation: en }, ru: { translation: ru }, zh: { translation: zh } } as const;
+
+-/** Initialises i18next: stored choice first, then the browser language (ru → ru, else en). */
++/** Initialises i18next: stored choice first, then the browser language. */
+ export function initI18n() {
+   if (i18n.isInitialized) return i18n;
++  i18n.on("languageChanged", (lng) => {
++    document.documentElement.lang = lng;
++  });
+   void i18n
+     .use(LanguageDetector)
+     .use(initReactI18next)
+     .init({
+@@ -28,11 +32,8 @@ export function initI18n() {
+         lookupLocalStorage: "rdpanel-lang",
+         caches: ["localStorage"],
+       },
+     });
+-  i18n.on("languageChanged", (lng) => {
+-    document.documentElement.lang = lng;
+-  });
+   return i18n;
+ }
+
+ export default i18n;
