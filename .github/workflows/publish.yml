@@ -1,0 +1,155 @@
+name: RD Panel 中文正式版
+
+on:
+  push:
+    branches: [zh-cn]
+    paths: ['overlay/**', 'scripts/**', 'tests/**', 'Dockerfile', '.github/workflows/**']
+  workflow_dispatch:
+  schedule:
+    - cron: '17 19 * * *' # 北京时间 03:17
+
+permissions:
+  contents: read
+concurrency:
+  group: syscc-rdpanel-zh-cn-release
+  cancel-in-progress: false
+
+jobs:
+  discover:
+    if: github.repository == 'syscc/rdpanel' && github.ref == 'refs/heads/zh-cn'
+    runs-on: ubuntu-24.04
+    outputs:
+      release: ${{ steps.discover.outputs.release }}
+      source: ${{ steps.discover.outputs.tag_sha }}
+      main: ${{ steps.discover.outputs.main_sha }}
+      tree: ${{ steps.discover.outputs.tree }}
+      sync: ${{ steps.discover.outputs.sync }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {ref: '${{ github.sha }}', persist-credentials: false, fetch-depth: 0}
+      - id: discover
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+        run: python3 -m scripts.release discover
+
+  # This job has no dependency on a registry or build. No upstream code runs here.
+  sync-main:
+    needs: discover
+    if: needs.discover.outputs.sync == 'true'
+    runs-on: ubuntu-24.04
+    permissions: {contents: write}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {ref: '${{ github.sha }}', persist-credentials: false, fetch-depth: 0}
+      - name: Fast-forward main and record the captured release
+        env:
+          SYNC_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.discover.outputs.release }}
+          TAG_SHA: ${{ needs.discover.outputs.source }}
+          MAIN_SHA: ${{ needs.discover.outputs.main }}
+        run: python3 -m scripts.release sync "$RELEASE" "$TAG_SHA" "$MAIN_SHA"
+
+  inspect:
+    needs: discover
+    if: needs.discover.outputs.release != ''
+    runs-on: ubuntu-24.04
+    outputs:
+      action: ${{ steps.inspect.outputs.action }}
+      base: ${{ steps.inspect.outputs.base }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {ref: '${{ github.sha }}', persist-credentials: false}
+      - run: bash scripts/install-regctl.sh
+      - name: Exercise FF and publication failures using only local Git/OCI fixtures
+        run: env -u GITHUB_STEP_SUMMARY python3 -B -m unittest discover -s tests -v
+      - id: inspect
+        env:
+          RELEASE: ${{ needs.discover.outputs.release }}
+          TAG_SHA: ${{ needs.discover.outputs.source }}
+          TREE: ${{ needs.discover.outputs.tree }}
+        run: python3 -m scripts.images inspect
+
+  build-test:
+    needs: [discover, inspect]
+    if: needs.inspect.outputs.action == 'build'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - {arch: amd64, runner: ubuntu-24.04}
+          - {arch: arm64, runner: ubuntu-24.04-arm}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 60
+    defaults:
+      run: {working-directory: local}
+    env:
+      ARCH: ${{ matrix.arch }}
+      RELEASE: ${{ needs.discover.outputs.release }}
+      TAG_SHA: ${{ needs.discover.outputs.source }}
+      BASE_DIGEST: ${{ needs.inspect.outputs.base }}
+      TREE: ${{ needs.discover.outputs.tree }}
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {ref: '${{ github.sha }}', path: local, persist-credentials: false}
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with:
+          repository: bropines/rdpanel
+          ref: ${{ needs.discover.outputs.source }}
+          path: upstream
+          persist-credentials: false
+      - run: bash scripts/install-regctl.sh
+      - uses: docker/setup-buildx-action@e468171a9de216ec08956ac3ada2f0791b6bd435 # v3.11.1
+      - name: Compile the release UI and binary; verify the exact OCI artifact
+        run: python3 -m scripts.build "$GITHUB_WORKSPACE/upstream" "$RUNNER_TEMP/layout"
+      - name: Install the isolated smoke browser
+        run: |
+          npm install --prefix "$RUNNER_TEMP/browser" --ignore-scripts --no-package-lock --no-audit --no-fund @playwright/test@1.56.1
+          "$RUNNER_TEMP/browser/node_modules/.bin/playwright" install --with-deps chromium
+      - name: Boot s6, check health and log in to the embedded Chinese UI
+        run: bash scripts/smoke.sh
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
+        with:
+          name: panel-${{ matrix.arch }}
+          path: ${{ runner.temp }}/layout
+          compression-level: 0
+          retention-days: 3
+          if-no-files-found: error
+          overwrite: true
+
+  publish:
+    needs: [discover, inspect, build-test]
+    if: >-
+      !cancelled() && github.repository == 'syscc/rdpanel' && github.ref == 'refs/heads/zh-cn' &&
+      needs.discover.result == 'success' && needs.inspect.result == 'success' &&
+      ((needs.inspect.outputs.action == 'repair' && needs.build-test.result == 'skipped') ||
+       (needs.inspect.outputs.action == 'build' && needs.build-test.result == 'success'))
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@34e114876b0b11c390a56381ad16ebd13914f8d5 # v4.3.1
+        with: {ref: '${{ github.sha }}', persist-credentials: false, fetch-depth: 0}
+      - run: bash scripts/install-regctl.sh
+      - if: needs.inspect.outputs.action == 'build'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with: {pattern: 'panel-*', path: '${{ runner.temp }}/artifacts'}
+      - name: Authenticate only the fixed Docker Hub publisher
+        env:
+          DOCKERHUB_USERNAME: ${{ secrets.DOCKERHUB_USERNAME }}
+          DOCKERHUB_TOKEN: ${{ secrets.DOCKERHUB_TOKEN }}
+          REGCTL_CONFIG: ${{ runner.temp }}/regctl-hub.json
+        run: |
+          : "${DOCKERHUB_USERNAME:?missing DOCKERHUB_USERNAME}" "${DOCKERHUB_TOKEN:?missing DOCKERHUB_TOKEN}"
+          printf '%s' "$DOCKERHUB_TOKEN" | regctl registry login docker.io --user "$DOCKERHUB_USERNAME" --pass-stdin
+      - name: Recheck release, source, base and live zh-cn; promote identical index bytes
+        env:
+          GH_API_TOKEN: ${{ github.token }}
+          RELEASE: ${{ needs.discover.outputs.release }}
+          TAG_SHA: ${{ needs.discover.outputs.source }}
+          TREE: ${{ needs.discover.outputs.tree }}
+          BASE_DIGEST: ${{ needs.inspect.outputs.base }}
+          ACTION: ${{ needs.inspect.outputs.action }}
+          ARTIFACTS: ${{ runner.temp }}/artifacts
+          REGCTL_CONFIG: ${{ runner.temp }}/regctl-hub.json
+        run: python3 -m scripts.images publish
+      - if: always()
+        run: rm -f "$RUNNER_TEMP/regctl-hub.json"
