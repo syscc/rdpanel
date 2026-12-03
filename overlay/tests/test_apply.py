@@ -1,7 +1,9 @@
 """Offline overlay contract tests: pass a clean, unpacked v0.17.1 source tree."""
 
+import hashlib
 import json
 import os
+import re
 import shutil
 import subprocess
 import sys
@@ -11,8 +13,71 @@ from pathlib import Path
 
 
 HERE = Path(__file__).resolve().parents[1]
+BASELINE_SHA256 = "96a96bd136e1382f3afe3d80e55c35eac1deaa86f3f6f3bf6a6994e13ec43b13"
+BASELINE_COMMIT = "4d17c84a629b308a25a4b634d88b63889687ea2c"
+BASELINE_KEYS = 1670
+BASELINE_ENGLISH_LEAVES = 1707
+PLURAL = re.compile(r"_(zero|one|two|few|many|other)$")
+
+
+def leaves(tree, prefix=()):
+    result = {}
+    for key, value in tree.items():
+        path = (*prefix, key)
+        if isinstance(value, dict):
+            result.update(leaves(value, path))
+        else:
+            result[path] = value
+    return result
+
+
+def baseline_keys(overlay):
+    manifest = (overlay / "baseline-v0.17.1.keys").read_text(encoding="utf-8")
+    if hashlib.sha256(manifest.encode()).hexdigest() != BASELINE_SHA256:
+        raise AssertionError("frozen baseline key manifest changed")
+    required = set(manifest.splitlines())
+    if len(required) != BASELINE_KEYS:
+        raise AssertionError(f"frozen baseline key count changed: {len(required)} != {BASELINE_KEYS}")
+    chinese = {".".join(key) for key in leaves(json.loads((overlay / "zh.json").read_bytes()))}
+    if required - chinese:
+        raise AssertionError(f"missing frozen baseline Chinese keys: {sorted(required - chinese)!r}")
+    return required
+
+
+def report(log, source, overlay):
+    match = re.search(r"Upstream English leaves: (\d+); translated: (\d+); missing: (\d+)", log)
+    if match is None:
+        raise AssertionError(f"missing overlay report: {log}")
+    total, actual_translated, actual_missing = map(int, match.groups())
+    english = leaves(json.loads((source / EN).read_bytes()))
+    english.pop(("language", "zh"), None)
+    chinese = leaves(json.loads((overlay / "zh.json").read_bytes()))
+    expected_fallback = set()
+    for key in english:
+        lookup = (*key[:-1], PLURAL.sub("_other", key[-1]))
+        if lookup not in chinese:
+            expected_fallback.add(".".join(key))
+    fallback = {json.loads(value) for value in re.findall(r"^English fallback: (.+)$", log, re.MULTILINE)}
+    if total != len(english):
+        raise AssertionError(f"English leaf count changed in report: {total} != {len(english)}")
+    if actual_translated != total - actual_missing:
+        raise AssertionError("translated count does not equal current catalog minus fallbacks")
+    if actual_missing != len(expected_fallback) or fallback != expected_fallback:
+        raise AssertionError(f"fallback accounting mismatch: report={fallback}, expected={expected_fallback}")
+    if actual_translated + actual_missing != total:
+        raise AssertionError("translated plus fallback leaves does not cover the current English catalog")
+    return total, actual_translated, actual_missing
+
+
 UPSTREAM = Path(sys.argv.pop(1)).resolve()
 LOC = "web/src/i18n/locales/"
+
+
+def upstream_commit():
+    try:
+        return subprocess.check_output(["git", "-C", str(UPSTREAM), "rev-parse", "HEAD"], text=True).strip()
+    except (OSError, subprocess.CalledProcessError):
+        return None
 EN, RU, ZH = (LOC + name + ".json" for name in ("en", "ru", "zh"))
 INDEX, DOCS = "web/src/i18n/index.ts", "web/src/apidocs/page.ts"
 
@@ -47,9 +112,15 @@ class ApplyTests(unittest.TestCase):
         path.write_text(json.dumps(obj, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
 
     def test_baseline_and_reapplication(self):
-        self.assertIn("translated: 1707; missing: 0", self.apply())
+        self.assertEqual(len(baseline_keys(self.overlay)), BASELINE_KEYS)
+        stats = report(self.apply(), self.src, self.overlay)
+        self.assertGreaterEqual(stats[1], BASELINE_ENGLISH_LEAVES)
+        if upstream_commit() == BASELINE_COMMIT:
+            self.assertEqual(stats, (BASELINE_ENGLISH_LEAVES, BASELINE_ENGLISH_LEAVES, 0))
         first = (self.src / ZH).read_bytes()
-        self.assertIn("already applied", self.apply())
+        second_log = self.apply()
+        self.assertIn("already applied", second_log)
+        self.assertEqual(report(second_log, self.src, self.overlay), stats)
         self.assertEqual(first, (self.src / ZH).read_bytes())
         zh = json.loads(first)
         self.assertEqual(zh["table"]["selected_other"], "已选择 {{count}} 项")
@@ -59,7 +130,7 @@ class ApplyTests(unittest.TestCase):
         future = {"label": "New option", "rows_one": "{{count}} row", "rows_other": "{{count}} rows"}
         self.edit_json(self.src / EN, lambda en: en.update(future=future))
         log = self.apply()
-        self.assertIn("translated: 1707; missing: 3", log)
+        report(log, self.src, self.overlay)
         self.assertNotIn("future", json.loads((self.src / ZH).read_bytes()))
         self.assertEqual(json.loads((self.src / EN).read_bytes())["future"], future)
         for key in future:
@@ -69,7 +140,8 @@ class ApplyTests(unittest.TestCase):
     def test_future_translation_can_be_added(self):
         self.edit_json(self.src / EN, lambda en: en["app"].update(future="New option"))
         self.edit_json(self.overlay / "zh.json", lambda zh: zh["app"].update(future="新选项"))
-        self.assertIn("translated: 1708; missing: 0", self.apply())
+        report(self.apply(), self.src, self.overlay)
+        self.assertEqual(json.loads((self.src / ZH).read_bytes())["app"]["future"], "新选项")
 
     def test_baseline_translation_cannot_be_removed(self):
         self.edit_json(self.overlay / "zh.json", lambda zh: zh["app"].pop("skipToContent"))

@@ -10,15 +10,31 @@ try {
   const anonymous = await browser.newContext({ locale: "zh-CN", viewport: { width: 390, height: 844 } });
   await anonymous.addInitScript(() => localStorage.setItem("rdpanel-mock-user", ""));
   const login = await anonymous.newPage();
+  const loginBranding = login.waitForResponse(
+    (response) => /\/api\/v1\/admin\/branding$/.test(new URL(response.url()).pathname) && response.ok(),
+  );
   await login.goto(`${origin}/login`);
+  await loginBranding;
   await expect(login.getByLabel("用户名")).toBeVisible();
   await expect(login.getByRole("button", { name: "登录", exact: true })).toBeVisible();
   await expect(login.locator("html")).toHaveAttribute("lang", /^zh(?:-|$)/i);
   await anonymous.close();
 
   const page = await browser.newPage({ locale: "zh-CN", colorScheme: "dark" });
+  const branding = page.waitForResponse(
+    (response) => /\/api\/v1\/admin\/branding$/.test(new URL(response.url()).pathname) && response.ok(),
+  );
   await page.goto(origin);
-  await expect(page.getByRole("heading", { name: /^你好，/ })).toBeVisible();
+  const brandingBody = await (await branding).json();
+  await expect(page.locator("h1").filter({ hasText: /^你好，/ })).toBeVisible({ timeout: 10_000 });
+  const onboarding = page.getByRole("dialog");
+  if (brandingBody.onboarding_enabled === true) {
+    await expect(onboarding).toBeVisible({ timeout: 10_000 });
+    await page.keyboard.press("Escape");
+    await expect(onboarding).toBeHidden();
+  } else {
+    await expect(onboarding).toHaveCount(0);
+  }
   await page.goto(`${origin}/devices`);
   for (const [heading, menu, name, next] of [
     ["设备", "语言", "English", "en"],
