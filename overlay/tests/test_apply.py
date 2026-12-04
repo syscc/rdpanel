@@ -106,6 +106,65 @@ class ApplyTests(unittest.TestCase):
             self.assertIn(error, proc.stderr)
         return proc.stdout
 
+    def full_source(self):
+        for name in (
+            "api/openapi.yaml", "internal/adminapi/auth_email.go", "internal/adminapi/auth_email_test.go",
+            "internal/adminapi/auth_security.go", "internal/adminapi/auth_test.go", "internal/db/db_test.go",
+            "internal/mail/mail_test.go", "internal/mail/templates.go", "web/src/api/schema.d.ts",
+            "web/src/i18n/locales/en.json", "web/src/i18n/locales/ru.json", "web/src/mocks/data.ts",
+            "web/src/pages/EmailSettingsCard.tsx", "web/src/pages/my/EmailSection.tsx",
+            "web/src/pages/server/Strategies.tsx", "web/src/pages/webclient/WebClientPage.tsx",
+        ):
+            path = self.src / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(UPSTREAM / name, path)
+        return self.src
+
+    def test_source_patch_partial_is_rejected_without_writes(self):
+        source = self.full_source()
+        before = {
+            path: (source / path).read_bytes()
+            for path in ("api/openapi.yaml", "internal/adminapi/auth_email.go")
+        }
+        patch = (HERE / "patches/source.patch").read_text(encoding="utf-8")
+        first_diff = "diff --git " + patch.split("diff --git ")[1]
+        partial = self.tmp / "partial-source.patch"
+        partial.write_text(first_diff, encoding="utf-8")
+        proc = subprocess.run(
+            ["git", "apply", "--no-index", partial], cwd=source,
+            capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        partial_api = (source / "api/openapi.yaml").read_bytes()
+        self.assertNotEqual(before["api/openapi.yaml"], partial_api)
+        proc = subprocess.run(["bash", self.overlay / "apply.sh", source], capture_output=True, text=True)
+        self.assertNotEqual(proc.returncode, 0)
+        self.assertIn("source patch", proc.stderr)
+        self.assertEqual(partial_api, (source / "api/openapi.yaml").read_bytes())
+        self.assertEqual(before["internal/adminapi/auth_email.go"], (source / "internal/adminapi/auth_email.go").read_bytes())
+
+    def test_i18n_only_state_applies_source_patch(self):
+        source = self.full_source()
+        (source / ZH).unlink(missing_ok=True)
+        proc = subprocess.run(
+            ["git", "apply", "--no-index", self.overlay / "patches/i18n.patch"],
+            cwd=source, capture_output=True, text=True,
+        )
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc = subprocess.run(["bash", self.overlay / "apply.sh", source], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertIn("Overlay: applied", proc.stdout)
+        self.assertTrue((source / "internal/db/migrations/00024_locale_zh.sql").exists())
+        self.assertTrue((source / "internal/db/migrations_pg/00024_locale_zh.sql").exists())
+
+    def test_source_patch_is_complete_in_release_tree(self):
+        source = self.full_source()
+        proc = subprocess.run(["bash", self.overlay / "apply.sh", source], capture_output=True, text=True)
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertEqual(report(proc.stdout, source, self.overlay), (1799, 1799, 0))
+        self.assertTrue((source / "internal/db/migrations/00024_locale_zh.sql").exists())
+        self.assertTrue((source / "internal/db/migrations_pg/00024_locale_zh.sql").exists())
+
     def edit_json(self, path, fn):
         obj = json.loads(path.read_bytes())
         fn(obj)
@@ -196,6 +255,7 @@ class ApplyTests(unittest.TestCase):
         self.summary.symlink_to(self.overlay / "zh.json")
         self.apply("step summary must be a regular file")
         self.assertFalse((self.src / ZH).exists())
+
 
 
 if __name__ == "__main__":

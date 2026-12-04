@@ -1,0 +1,641 @@
+diff --git a/api/openapi.yaml b/api/openapi.yaml
+index a61e3c2..84e1aaf 100644
+--- a/api/openapi.yaml
++++ b/api/openapi.yaml
+@@ -4542,7 +4542,7 @@ components:
+       properties:
+         display_name: { type: string, maxLength: 128 }
+         email: { type: [string, "null"], format: email, description: '"" or null clears it. A new address is unverified (e-mail 2FA turns off).' }
+-        locale: { type: [string, "null"], enum: [en, ru, null], description: Language of e-mails; null = panel default. }
++        locale: { type: [string, "null"], enum: [en, ru, zh, null], description: Language of e-mails; null = panel default. }
+     AuthOptions:
+       type: object
+       required: [password_reset]
+@@ -4588,7 +4588,7 @@ components:
+         from: { type: string }
+         encryption: { $ref: "#/components/schemas/EmailEncryption" }
+         insecure_skip_verify: { type: boolean }
+-        default_locale: { type: string, enum: [en, ru] }
++        default_locale: { type: string, enum: [en, ru, zh] }
+         password_reset_available: { type: boolean }
+     EmailSettingsInput:
+       type: object
+@@ -4601,13 +4601,13 @@ components:
+         from: { type: string, description: 'Sender, e.g. "Panel <panel@example.com>".' }
+         encryption: { $ref: "#/components/schemas/EmailEncryption" }
+         insecure_skip_verify: { type: boolean }
+-        default_locale: { type: string, enum: [en, ru] }
++        default_locale: { type: string, enum: [en, ru, zh] }
+     TestEmailRequest:
+       type: object
+       additionalProperties: false
+       properties:
+         to: { type: string, description: "Recipient (default: my address)." }
+-        locale: { type: string, enum: [en, ru] }
++        locale: { type: string, enum: [en, ru, zh] }
+     TestEmailResult:
+       type: object
+       required: [to]
+@@ -4756,7 +4756,7 @@ components:
+         email_2fa_enabled: { type: boolean, description: E-mailed sign-in codes are on (used when TOTP is off). }
+         email_2fa_required: { type: boolean, description: Admin policy requires e-mail codes for accounts without TOTP (verified address). }
+         email_available: { type: boolean, description: SMTP is configured. }
+-        locale: { type: [string, "null"], enum: [en, ru, null] }
++        locale: { type: [string, "null"], enum: [en, ru, zh, null] }
+     PasskeyCeremony:
+       type: object
+       required: [ceremony_id, options]
+diff --git a/internal/adminapi/auth_email.go b/internal/adminapi/auth_email.go
+index 6375aac..f892899 100644
+--- a/internal/adminapi/auth_email.go
++++ b/internal/adminapi/auth_email.go
+@@ -376,8 +376,8 @@ func (c *authCore) handleUpdateEmailSettings(w http.ResponseWriter, r *http.Requ
+ 	if smtpTouched && cur.Source == mailauth.SourceConfig {
+ 		f["host"] = "read-only: set via RDPANEL_SMTP_* (server configuration)"
+ 	}
+-	if in.DefaultLocale != nil && *in.DefaultLocale != "en" && *in.DefaultLocale != "ru" {
+-		f["default_locale"] = "must be en or ru"
++	if in.DefaultLocale != nil && *in.DefaultLocale != "en" && *in.DefaultLocale != "ru" && *in.DefaultLocale != "zh" {
++		f["default_locale"] = "must be en, ru or zh"
+ 	}
+ 	si := mailauth.SMTPInput{Host: cur.Host, Port: cur.Port, Username: cur.Username, From: cur.From,
+ 		Encryption: cur.Encryption, InsecureSkipVerify: cur.InsecureSkipVerify, Password: in.Password}
+diff --git a/internal/adminapi/auth_email_test.go b/internal/adminapi/auth_email_test.go
+index 17d17a6..3fdb5c7 100644
+--- a/internal/adminapi/auth_email_test.go
++++ b/internal/adminapi/auth_email_test.go
+@@ -65,9 +65,9 @@ func TestEmailSettingsAndTestMessage(t *testing.T) {
+ 	if err != nil || strings.Contains(string(raw), "smtp-pass") {
+ 		t.Fatalf("stored smtp settings leak the password: %s %v", raw, err)
+ 	}
+-	// Keep the password when omitted.
+-	code, m, _ := admin.do(http.MethodPut, "/settings/email", map[string]any{"default_locale": "ru", "port": srv.Port})
+-	if code != 200 || m["password_set"] != true || m["default_locale"] != "ru" {
++	// Keep the password when omitted and allow Simplified Chinese as the default.
++	code, m, _ := admin.do(http.MethodPut, "/settings/email", map[string]any{"default_locale": "zh", "port": srv.Port})
++	if code != 200 || m["password_set"] != true || m["default_locale"] != "zh" {
+ 		t.Fatalf("partial update: %d %v", code, m)
+ 	}
+ 	code, m, _ = admin.do(http.MethodPost, "/settings/email/test", map[string]any{"to": "ops@example.test"})
+@@ -78,6 +78,12 @@ func TestEmailSettingsAndTestMessage(t *testing.T) {
+ 	if got.User != "mailer" || got.Pass != "smtp-pass" || got.To[0] != "ops@example.test" {
+ 		t.Fatalf("delivered %+v", got)
+ 	}
++	if !strings.Contains(got.Header().Get("Subject"), "=E6=9D=A5=E8=87=AA") {
++		t.Fatalf("default zh template not used: %s", got.Header().Get("Subject"))
++	}
++	if code, m, _ = admin.do(http.MethodPut, "/settings/email", map[string]any{"default_locale": "fr"}); code != 400 {
++		t.Fatalf("invalid default locale: %d %v", code, m)
++	}
+ 	if code, m, _ = admin.do(http.MethodPost, "/settings/email/test", map[string]any{"to": "bad"}); code != 400 {
+ 		t.Fatalf("bad recipient: %d %v", code, m)
+ 	}
+diff --git a/internal/adminapi/auth_security.go b/internal/adminapi/auth_security.go
+index 163d18c..5433d70 100644
+--- a/internal/adminapi/auth_security.go
++++ b/internal/adminapi/auth_security.go
+@@ -52,7 +52,7 @@ func (c *authCore) registerSecurity(r chi.Router) {
+ type profileRequest struct {
+ 	DisplayName *string     `json:"display_name"`
+ 	Email       opt[string] `json:"email"`
+-	// Locale of e-mails: "en", "ru" or null (panel default).
++	// Locale of e-mails: "en", "ru", "zh" or null (panel default).
+ 	Locale opt[string] `json:"locale"`
+ }
+ 
+@@ -88,8 +88,8 @@ func (c *authCore) handleUpdateProfile(w http.ResponseWriter, r *http.Request) {
+ 		if !req.Locale.Null {
+ 			u.Locale = req.Locale.V
+ 		}
+-		if u.Locale != "" && u.Locale != "en" && u.Locale != "ru" {
+-			f["locale"] = "must be en, ru or null"
++		if u.Locale != "" && u.Locale != "en" && u.Locale != "ru" && u.Locale != "zh" {
++			f["locale"] = "must be en, ru, zh or null"
+ 		}
+ 	}
+ 	if len(f) > 0 {
+diff --git a/internal/adminapi/auth_test.go b/internal/adminapi/auth_test.go
+index 5373c6e..5c90273 100644
+--- a/internal/adminapi/auth_test.go
++++ b/internal/adminapi/auth_test.go
+@@ -823,10 +823,17 @@ func TestProfileAndRevokeOthers(t *testing.T) {
+ 	a, b := e.client(), e.client()
+ 	a.login("alice", "correct horse")
+ 	b.login("alice", "correct horse")
+-	code, m, _ := a.do(http.MethodPatch, "/me", map[string]any{"display_name": " Alice A ", "email": "a@example.test"})
++	code, m, _ := a.do(http.MethodPatch, "/me", map[string]any{"display_name": " Alice A ", "email": "a@example.test", "locale": "zh"})
+ 	if code != 200 || m["display_name"] != "Alice A" || m["email"] != "a@example.test" {
+ 		t.Fatalf("profile: %d %v", code, m)
+ 	}
++	code, m, _ = a.do(http.MethodGet, "/me/security", nil)
++	if code != 200 || m["locale"] != "zh" {
++		t.Fatalf("profile locale: %d %v", code, m)
++	}
++	if code, m, _ := a.do(http.MethodPatch, "/me", map[string]any{"locale": "fr"}); code != 400 {
++		t.Fatalf("invalid locale: %d %v", code, m)
++	}
+ 	if code, m, _ := a.do(http.MethodPatch, "/me", map[string]any{"email": "not an email"}); code != 400 {
+ 		t.Fatalf("bad email: %d %v", code, m)
+ 	}
+diff --git a/internal/db/migrations/00024_locale_zh.sql b/internal/db/migrations/00024_locale_zh.sql
+new file mode 100644
+index 0000000..d55ea1e
+--- /dev/null
++++ b/internal/db/migrations/00024_locale_zh.sql
+@@ -0,0 +1,30 @@
++-- Allow Simplified Chinese for user e-mail locales without rebuilding users.
++-- Rebuilding users would invalidate the many foreign keys that point at it.
++
++-- +goose NO TRANSACTION
++
++-- +goose Up
++-- +goose StatementBegin
++PRAGMA writable_schema = ON;
++UPDATE sqlite_master
++SET sql = replace(sql, 'locale IN (''en'', ''ru'')', 'locale IN (''en'', ''ru'', ''zh'')')
++WHERE type = 'table'
++  AND name = 'users'
++  AND sql LIKE '%locale IN (''en'', ''ru'')%';
++PRAGMA schema_version = 24;
++PRAGMA writable_schema = OFF;
++PRAGMA integrity_check;
++-- +goose StatementEnd
++
++-- +goose Down
++-- +goose StatementBegin
++PRAGMA writable_schema = ON;
++UPDATE sqlite_master
++SET sql = replace(sql, 'locale IN (''en'', ''ru'', ''zh'')', 'locale IN (''en'', ''ru'')')
++WHERE type = 'table'
++  AND name = 'users'
++  AND sql LIKE '%locale IN (''en'', ''ru'', ''zh'')%';
++PRAGMA schema_version = 24;
++PRAGMA writable_schema = OFF;
++PRAGMA integrity_check;
++-- +goose StatementEnd
+diff --git a/internal/db/migrations_pg/00024_locale_zh.sql b/internal/db/migrations_pg/00024_locale_zh.sql
+new file mode 100644
+index 0000000..298bef2
+--- /dev/null
++++ b/internal/db/migrations_pg/00024_locale_zh.sql
+@@ -0,0 +1,9 @@
++-- Allow Simplified Chinese for user e-mail locales.
++
++-- +goose Up
++ALTER TABLE users DROP CONSTRAINT IF EXISTS users_locale_check;
++ALTER TABLE users ADD CONSTRAINT users_locale_check CHECK (locale IS NULL OR locale IN ('en', 'ru', 'zh'));
++
++-- +goose Down
++ALTER TABLE users DROP CONSTRAINT IF EXISTS users_locale_check;
++ALTER TABLE users ADD CONSTRAINT users_locale_check CHECK (locale IS NULL OR locale IN ('en', 'ru'));
+diff --git a/internal/db/db_test.go b/internal/db/db_test.go
+index a2e0492..ea0f7e0 100644
+--- a/internal/db/db_test.go
++++ b/internal/db/db_test.go
+@@ -105,6 +105,53 @@ func TestMigrationsDownUp(t *testing.T) {
+ 	}
+ }
+ 
++func TestLocaleZHMigrationPreservesForeignKeys(t *testing.T) {
++	ctx := context.Background()
++	d, err := Open(ctx, filepath.Join(t.TempDir(), "panel.db"), Options{})
++	if err != nil {
++		t.Fatal(err)
++	}
++	t.Cleanup(func() { _ = d.Close() })
++	p, err := goose.NewProvider(goose.DialectSQLite3, d.DB, Migrations())
++	if err != nil {
++		t.Fatal(err)
++	}
++	if _, err := p.UpTo(ctx, 23); err != nil {
++		t.Fatal(err)
++	}
++	userID := insertUser(t, d, "zh-migration")
++	if _, err := d.ExecContext(ctx, `INSERT INTO auth_tokens (user_id, kind, token_sha256, expires_at, created_at) VALUES (?, 'web', ?, 1, 1)`, userID, make([]byte, 32)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ExecContext(ctx, `INSERT INTO email_codes (user_id, purpose, email, code_sha256, created_at, expires_at) VALUES (?, 'login', 'zh@example.test', ?, 1, 2)`, userID, make([]byte, 32)); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := p.UpTo(ctx, 24); err != nil {
++		t.Fatal(err)
++	}
++	var locale sql.NullString
++	if err := d.QueryRowContext(ctx, `SELECT locale FROM users WHERE id = ?`, userID).Scan(&locale); err != nil {
++		t.Fatal(err)
++	}
++	if _, err := d.ExecContext(ctx, `UPDATE users SET locale = 'zh' WHERE id = ?`, userID); err != nil {
++		t.Fatal(err)
++	}
++	var integrity string
++	if err := d.QueryRowContext(ctx, `PRAGMA integrity_check`).Scan(&integrity); err != nil || integrity != "ok" {
++		t.Fatalf("integrity_check=%q err=%v", integrity, err)
++	}
++	var tokens, codes int
++	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM auth_tokens WHERE user_id = ?`, userID).Scan(&tokens); err != nil {
++		t.Fatal(err)
++	}
++	if err := d.QueryRowContext(ctx, `SELECT count(*) FROM email_codes WHERE user_id = ?`, userID).Scan(&codes); err != nil {
++		t.Fatal(err)
++	}
++	if locale.Valid || tokens != 1 || codes != 1 {
++		t.Fatalf("locale=%q tokens=%d codes=%d", locale.String, tokens, codes)
++	}
++}
++
+ // TestRelayDataMigration: the admin-typed relay list becomes static relays
+ // (00010) and comes back on Down.
+ func TestRelayDataMigration(t *testing.T) {
+@@ -367,8 +414,8 @@ func TestMigrationsPG(t *testing.T) {
+ 	if err != nil {
+ 		t.Fatal(err)
+ 	}
+-	if len(entries) != 23 {
+-		t.Fatalf("expected 23 migrations in migrations_pg, got %d", len(entries))
++	if len(entries) != 24 {
++		t.Fatalf("expected 24 migrations in migrations_pg, got %d", len(entries))
+ 	}
+ 
+ 	sqliteEntries, err := fs.ReadDir(Migrations(), ".")
+diff --git a/internal/mail/mail_test.go b/internal/mail/mail_test.go
+index e7b81aa..18a2fb4 100644
+--- a/internal/mail/mail_test.go
++++ b/internal/mail/mail_test.go
+@@ -86,7 +86,7 @@ func TestSendErrors(t *testing.T) {
+ }
+ 
+ func TestRenderTemplates(t *testing.T) {
+-	for _, loc := range []string{"en", "ru", "de", ""} {
++	for _, loc := range []string{"en", "ru", "zh", "de", ""} {
+ 		for _, k := range []mail.Kind{mail.KindTest, mail.KindVerifyEmail, mail.KindLoginCode, mail.KindPasswordReset} {
+ 			m, err := mail.Render(k, loc, mail.Data{Title: "T<x>", Username: "u", Code: "000111", Link: "https://p.example/reset-password?token=a&b", Minutes: 30})
+ 			if err != nil {
+@@ -100,7 +100,7 @@ func TestRenderTemplates(t *testing.T) {
+ 			}
+ 		}
+ 	}
+-	if mail.NormalizeLocale("ru-RU") != "ru" || mail.NormalizeLocale("fr") != "" {
++	if mail.NormalizeLocale("ru-RU") != "ru" || mail.NormalizeLocale("zh-CN") != "zh" || mail.NormalizeLocale("fr") != "" {
+ 		t.Error("NormalizeLocale")
+ 	}
+ }
+diff --git a/internal/mail/templates.go b/internal/mail/templates.go
+index a932cb2..02ecb44 100644
+--- a/internal/mail/templates.go
++++ b/internal/mail/templates.go
+@@ -23,6 +23,7 @@ const (
+ const (
+ 	LocaleEN      = "en"
+ 	LocaleRU      = "ru"
++	LocaleZH      = "zh"
+ 	DefaultLocale = LocaleEN
+ )
+ 
+@@ -34,7 +35,7 @@ func NormalizeLocale(s string) string {
+ 		s = s[:i]
+ 	}
+ 	switch s {
+-	case LocaleEN, LocaleRU:
++	case LocaleEN, LocaleRU, LocaleZH:
+ 		return s
+ 	}
+ 	return ""
+@@ -114,6 +115,32 @@ var templates = map[string]map[Kind]tmpl{
+ 			"Если вы не запрашивали сброс, проигнорируйте письмо: пароль останется прежним.",
+ 		}},
+ 	},
++	LocaleZH: {
++		KindTest: {"来自 {{.Title}} 的测试邮件", []string{
++			"这是一封来自 {{.Title}} 的测试邮件。",
++			"如果你收到了这封邮件，说明外发邮件已正确配置。",
++		}},
++		KindVerifyEmail: {"{{.Code}} 是你的 {{.Title}} 验证码", []string{
++			"你好，{{.Username}}：",
++			"请使用以下验证码验证你的电子邮件地址：",
++			"{{code .Code}}",
++			"验证码将在 {{.Minutes}} 分钟后过期。如果不是你发起的请求，请忽略此邮件。",
++		}},
++		KindLoginCode: {"{{.Code}} 是你的 {{.Title}} 登录验证码", []string{
++			"你好，{{.Username}}：",
++			"你的登录验证码是：",
++			"{{code .Code}}",
++			"验证码将在 {{.Minutes}} 分钟后过期。{{if .IP}}请求来自 {{.IP}}。{{end}}",
++			"如果这不是你的操作，请修改密码，因为密码可能已被他人知晓。",
++		}},
++		KindPasswordReset: {"重置你的 {{.Title}} 密码", []string{
++			"你好，{{.Username}}：",
++			"有人（希望是你）{{if .IP}}从 {{.IP}} 发起了{{end}}账户密码重置请求。请打开以下链接设置新密码：",
++			"{{link .Link}}",
++			"该链接只能使用一次，并将在 {{.Minutes}} 分钟后过期。重置密码后，所有会话都会退出登录。",
++			"如果不是你发起的请求，请忽略此邮件，你的密码不会改变。",
++		}},
++	},
+ }
+ 
+ var textFuncs = texttemplate.FuncMap{
+diff --git a/web/src/api/schema.d.ts b/web/src/api/schema.d.ts
+index ebe79e0..047ddec 100644
+--- a/web/src/api/schema.d.ts
++++ b/web/src/api/schema.d.ts
+@@ -3193,7 +3193,7 @@ export interface components {
+              * @description Language of e-mails; null = panel default.
+              * @enum {string|null}
+              */
+-            locale?: "en" | "ru" | null;
++            locale?: "en" | "ru" | "zh" | null;
+         };
+         AuthOptions: {
+             /** @description "Forgot password?" is available (SMTP and the panel URL are configured). */
+@@ -3231,7 +3231,7 @@ export interface components {
+             encryption: components["schemas"]["EmailEncryption"];
+             insecure_skip_verify: boolean;
+             /** @enum {string} */
+-            default_locale: "en" | "ru";
++            default_locale: "en" | "ru" | "zh";
+             password_reset_available: boolean;
+         };
+         EmailSettingsInput: {
+@@ -3247,13 +3247,13 @@ export interface components {
+             encryption?: components["schemas"]["EmailEncryption"];
+             insecure_skip_verify?: boolean;
+             /** @enum {string} */
+-            default_locale?: "en" | "ru";
++            default_locale?: "en" | "ru" | "zh";
+         };
+         TestEmailRequest: {
+             /** @description Recipient (default: my address). */
+             to?: string;
+             /** @enum {string} */
+-            locale?: "en" | "ru";
++            locale?: "en" | "ru" | "zh";
+         };
+         TestEmailResult: {
+             to: string;
+@@ -3373,7 +3373,7 @@ export interface components {
+             /** @description SMTP is configured. */
+             email_available: boolean;
+             /** @enum {string|null} */
+-            locale: "en" | "ru" | null;
++            locale: "en" | "ru" | "zh" | null;
+         };
+         PasskeyCeremony: {
+             /** @description Opaque single-use id to post back to the matching finish call. */
+
+diff --git a/web/src/mocks/data.ts b/web/src/mocks/data.ts
+index 23df580..0131bd7 100644
+--- a/web/src/mocks/data.ts
++++ b/web/src/mocks/data.ts
+@@ -42,7 +42,7 @@ export const deviceGroups: S["DeviceGroup"][] = [
+   { id: 3, name: "Home", note: "", device_count: 0, created_at: iso(90 * DAY), updated_at: iso(90 * DAY) },
+ ];
+ 
+-export type MockUser = S["UserDetail"] & { password: string; locale?: "en" | "ru" | null };
++export type MockUser = S["UserDetail"] & { password: string; locale?: "en" | "ru" | "zh" | null };
+ 
+ const userBase = (u: Partial<MockUser> & Pick<MockUser, "id" | "username" | "display_name" | "role">): MockUser => ({
+   email: null,
+diff --git a/web/src/pages/EmailSettingsCard.tsx b/web/src/pages/EmailSettingsCard.tsx
+index d6c05f9..b3dd1b9 100644
+--- a/web/src/pages/EmailSettingsCard.tsx
++++ b/web/src/pages/EmailSettingsCard.tsx
+@@ -26,7 +26,7 @@ export interface EmailDraft {
+   from: string;
+   encryption: Encryption;
+   insecure_skip_verify: boolean;
+-  default_locale: "en" | "ru";
++  default_locale: "en" | "ru" | "zh";
+ }
+ 
+ export function emailDraft(s: EmailSettings): EmailDraft {
+@@ -162,13 +162,14 @@ export function EmailSettingsCard() {
+           <Switch id="smtp-insecure" checked={d.insecure_skip_verify} disabled={fromConfig} onCheckedChange={(v) => set({ insecure_skip_verify: v })} />
+         </div>
+         <Field label={t("emailSettings.defaultLocale")} hint={t("emailSettings.defaultLocaleHint")}>
+-          <Select value={d.default_locale} onValueChange={(v) => set({ default_locale: v as "en" | "ru" })}>
++          <Select value={d.default_locale} onValueChange={(v) => set({ default_locale: v as "en" | "ru" | "zh" })}>
+             <SelectTrigger className="w-48" aria-label={t("emailSettings.defaultLocale")}>
+               <SelectValue />
+             </SelectTrigger>
+             <SelectContent>
+-              <SelectItem value="en">English</SelectItem>
+-              <SelectItem value="ru">Русский</SelectItem>
++              <SelectItem value="en">{t("language.en")}</SelectItem>
++              <SelectItem value="ru">{t("language.ru")}</SelectItem>
++              <SelectItem value="zh">{t("language.zh")}</SelectItem>
+             </SelectContent>
+           </Select>
+         </Field>
+diff --git a/web/src/pages/my/EmailSection.tsx b/web/src/pages/my/EmailSection.tsx
+index 43e5aa8..9bba992 100644
+--- a/web/src/pages/my/EmailSection.tsx
++++ b/web/src/pages/my/EmailSection.tsx
+@@ -63,7 +63,7 @@ export function EmailSection() {
+     onError: toastError,
+   });
+   const locale = useMutation({
+-    mutationFn: (l: string) => security.updateProfile({ locale: l === "default" ? null : (l as "en" | "ru") }),
++    mutationFn: (l: string) => security.updateProfile({ locale: l === "default" ? null : (l as "en" | "ru" | "zh") }),
+     onSuccess: () => {
+       void qc.invalidateQueries({ queryKey: passkeyKeys.overview });
+       toast.success(t("common.saved"));
+@@ -173,8 +173,9 @@ export function EmailSection() {
+           </SelectTrigger>
+           <SelectContent>
+             <SelectItem value="default">{t("email.languageDefault")}</SelectItem>
+-            <SelectItem value="en">English</SelectItem>
+-            <SelectItem value="ru">Русский</SelectItem>
++            <SelectItem value="en">{t("language.en")}</SelectItem>
++            <SelectItem value="ru">{t("language.ru")}</SelectItem>
++            <SelectItem value="zh">{t("language.zh")}</SelectItem>
+           </SelectContent>
+         </Select>
+       </Field>
+diff --git a/web/src/pages/server/Strategies.tsx b/web/src/pages/server/Strategies.tsx
+index bfcd327..91c5325 100644
+--- a/web/src/pages/server/Strategies.tsx
++++ b/web/src/pages/server/Strategies.tsx
+@@ -28,10 +28,12 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
+ import { Skeleton, Switch, Textarea } from "@/components/ui/misc";
+ import { ignoredStrategyKeys } from "@/lib/strategyOptions";
+ 
+-const TEMPLATES: Record<string, { name: string; note: string; options: Record<string, string> }> = {
++const TEMPLATES: Record<string, { nameKey: string; nameDefault: string; noteKey: string; noteDefault: string; options: Record<string, string> }> = {
+   standard: {
+-    name: "Standard Office",
+-    note: "Balanced policy for typical workstations: password or click confirmation, clipboard and files enabled, local config changes blocked.",
++    nameKey: "strategies.templates.standard",
++    nameDefault: "Standard Office",
++    noteKey: "strategies.templates.standardNote",
++    noteDefault: "Balanced policy for typical workstations: password or click confirmation, clipboard and files enabled, local config changes blocked.",
+     options: {
+       "approve-mode": "both",
+       "verification-method": "both",
+@@ -48,8 +50,10 @@ const TEMPLATES: Record<string, { name: string; note: string; options: Record<st
+     },
+   },
+   strict: {
+-    name: "Strict Security",
+-    note: "Strict policy for sensitive hosts: temporary passwords only, clipboard and file transfers disabled, automatic screen lock on disconnect.",
++    nameKey: "strategies.templates.strict",
++    nameDefault: "Strict Security",
++    noteKey: "strategies.templates.strictNote",
++    noteDefault: "Strict policy for sensitive hosts: temporary passwords only, clipboard and file transfers disabled, automatic screen lock on disconnect.",
+     options: {
+       "approve-mode": "password",
+       "verification-method": "use-temporary-password",
+@@ -66,8 +70,10 @@ const TEMPLATES: Record<string, { name: string; note: string; options: Record<st
+     },
+   },
+   server: {
+-    name: "Unattended Server",
+-    note: "Policy for unattended servers: permanent password only, audio disabled, screen locked on disconnect.",
++    nameKey: "strategies.templates.server",
++    nameDefault: "Unattended Server",
++    noteKey: "strategies.templates.serverNote",
++    noteDefault: "Policy for unattended servers: permanent password only, audio disabled, screen locked on disconnect.",
+     options: {
+       "approve-mode": "password",
+       "verification-method": "use-permanent-password",
+@@ -124,8 +130,8 @@ function StrategyDialog({
+     const tmpl = TEMPLATES[key];
+     if (!tmpl) return;
+     if (!strategy) {
+-      setName(tmpl.name);
+-      setNote(tmpl.note);
++      setName(t(tmpl.nameKey, { defaultValue: tmpl.nameDefault }));
++      setNote(t(tmpl.noteKey, { defaultValue: tmpl.noteDefault }));
+     }
+     setApproveMode(tmpl.options["approve-mode"] ?? "both");
+     setVerifyMethod(tmpl.options["verification-method"] ?? "both");
+@@ -212,7 +218,7 @@ function StrategyDialog({
+                 id="strat-name"
+                 value={name}
+                 onChange={(e) => setName(e.target.value)}
+-                placeholder="e.g. Standard Office"
++                placeholder={t("strategies.namePlaceholder", { defaultValue: "e.g. Standard Office" })}
+                 maxLength={64}
+                 required
+               />
+@@ -276,7 +282,7 @@ function StrategyDialog({
+               <Input
+                 value={whitelist}
+                 onChange={(e) => setWhitelist(e.target.value)}
+-                placeholder="e.g. 123456789, 987654321"
++                placeholder={t("strategies.whitelist.placeholder", { defaultValue: "e.g. 123456789, 987654321" })}
+               />
+             </Field>
+ 
+@@ -509,7 +515,7 @@ export function StrategiesTab() {
+                             setEditingStrat({
+                               ...strat,
+                               id: 0,
+-                              name: `${strat.name} (Copy)`,
++                              name: `${strat.name} ${t("strategies.copy", { defaultValue: "(Copy)" })}`,
+                               is_default: false,
+                             });
+                             setDialogOpen(true);
+diff --git a/web/src/pages/webclient/WebClientPage.tsx b/web/src/pages/webclient/WebClientPage.tsx
+index 50fb797..d8d2264 100644
+--- a/web/src/pages/webclient/WebClientPage.tsx
++++ b/web/src/pages/webclient/WebClientPage.tsx
+@@ -4,7 +4,7 @@ import { ArrowLeft, FolderOpen, Loader2, ShieldAlert, SlidersHorizontal, SquareT
+ import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+ import { useTranslation } from "react-i18next";
+ import { decodeBase64, encodeBase64, isWebCodecsAvailable, RDWEB_VERSION, type ServerConfig } from "rdweb";
+-import { ConnectionSettingsDialog, RemoteDesktop, RDPANEL_STORAGE_KEY, loadRecent, migrateStorage, type RemoteDesktopCredentials, type ShellStore } from "rdweb/react";
++import { ConnectionSettingsDialog, RemoteDesktop, RDPANEL_STORAGE_KEY, loadRecent, migrateStorage, type DeepPartial, type Messages, type RemoteDesktopCredentials, type ShellStore } from "rdweb/react";
+ 
+ import { webClientApi, type WebClientConfig, type WebClientCredentials } from "@/api/system";
+ import { Button } from "@/components/ui/button";
+@@ -17,6 +17,12 @@ import { loadSelectedServer, relayUrlOf, saveSelectedServer, type OtherServer }
+ type Search = { id?: string; mode?: Mode };
+ type Mode = "files" | "terminal";
+ 
++type I18n = { getResource: (lng: string, ns: string, key: string) => unknown; resolvedLanguage?: string; language: string };
++
++function rdwebMessages(i18n: I18n): DeepPartial<Messages> {
++  return (i18n.getResource(i18n.resolvedLanguage ?? i18n.language, "translation", "webclient.rdweb") as DeepPartial<Messages> | undefined) ?? {};
++}
++
+ function wsUrl(configured: string, path: string): string {
+   if (configured) return configured;
+   const proto = window.location.protocol === "https:" ? "wss:" : "ws:";
+@@ -215,7 +221,7 @@ function Session({
+       lang={i18n.language.startsWith("ru") ? "ru" : "en"}
+       mode={mode}
+       storageKey={RDPANEL_STORAGE_KEY}
+-      messages={{ toolbar: { back: t("webclient.toolbar.back") }, rememberAccountFailed: t("webclient.rememberAccountFailed") }}
++      messages={{ ...rdwebMessages(i18n), toolbar: { back: t("webclient.toolbar.back") }, rememberAccountFailed: t("webclient.rememberAccountFailed") }}
+       rememberLabel={own ? t("webclient.rememberPassword") : undefined}
+       rememberHint={own ? t("webclient.rememberHint") : undefined}
+       credentials={creds}
+@@ -316,6 +322,7 @@ function ConnectForm({
+           onOpenChange={setSettingsOpen}
+           storageKey={RDPANEL_STORAGE_KEY}
+           lang={i18n.language.startsWith("ru") ? "ru" : "en"}
++          messages={rdwebMessages(i18n)}
+         />
+         {(adminServers.length > 0 || allowCustom) && (
+           <ServerPicker
+
+diff --git a/web/src/i18n/locales/en.json b/web/src/i18n/locales/en.json
+--- a/web/src/i18n/locales/en.json
++++ b/web/src/i18n/locales/en.json
+@@ -1751,4 +1751,5 @@
+     "whitelist": {
+       "label": "IP whitelist",
+-      "hint": "Comma-separated IPs or CIDRs allowed to connect to this device (empty = any IP)."
++      "hint": "Comma-separated IPs or CIDRs allowed to connect to this device (empty = any IP).",
++      "placeholder": "e.g. 123456789, 987654321"
+     },
+@@ -1783,5 +1784,8 @@
+     "templates": {
+       "standard": "Standard Office",
+       "strict": "Strict Security",
+-      "server": "Unattended Server"
++      "server": "Unattended Server",
++      "standardNote": "Balanced policy for typical workstations: password or click confirmation, clipboard and files enabled, local config changes blocked.",
++      "strictNote": "Strict policy for sensitive hosts: temporary passwords only, clipboard and file transfers disabled, automatic screen lock on disconnect.",
++      "serverNote": "Policy for unattended servers: permanent password only, audio disabled, screen locked on disconnect."
+     },
+@@ -1792,4 +1796,6 @@
+     "ignored153_one": "{{count}} option ignored by 1.5.3+",
+     "ignored153_other": "{{count}} options ignored by 1.5.3+",
+-    "ignored153Hint": "RustDesk 1.5.3 and later do not take these options from strategies: {{keys}}. Older clients still apply them."
++    "ignored153Hint": "RustDesk 1.5.3 and later do not take these options from strategies: {{keys}}. Older clients still apply them.",
++    "namePlaceholder": "e.g. Standard Office",
++    "copy": "(Copy)"
+   },
+ 
+diff --git a/web/src/i18n/locales/ru.json b/web/src/i18n/locales/ru.json
+--- a/web/src/i18n/locales/ru.json
++++ b/web/src/i18n/locales/ru.json
+@@ -1821,4 +1821,5 @@
+     "whitelist": {
+       "label": "Белый список IP",
+-      "hint": "IP-адреса или CIDR-подсети через запятую, которым разрешено подключение (пусто — без ограничений)."
++      "hint": "IP-адреса или CIDR-подсети через запятую, которым разрешено подключение (пусто — без ограничений).",
++      "placeholder": "например: 123456789, 987654321"
+     },
+@@ -1853,5 +1854,8 @@
+     "templates": {
+       "standard": "Офисный стандарт",
+       "strict": "Повышенная безопасность",
+-      "server": "Сервер без присмотра"
++      "server": "Сервер без присмотра",
++      "standardNote": "Сбалансированная политика для обычных рабочих станций: пароль или подтверждение кликом, буфер обмена и передача файлов включены, изменение локальной конфигурации запрещено.",
++      "strictNote": "Строгая политика для чувствительных хостов: только временные пароли, буфер обмена и передача файлов отключены, при отключении экран блокируется автоматически.",
++      "serverNote": "Политика для серверов без присмотра: только постоянный пароль, звук отключен, при отключении экран блокируется."
+     },
+@@ -1862,6 +1866,8 @@
+     "ignored153_one": "{{count}} опция не действует в 1.5.3+",
+     "ignored153_few": "{{count}} опции не действуют в 1.5.3+",
+     "ignored153_many": "{{count}} опций не действуют в 1.5.3+",
+-    "ignored153_other": "{{count}} опции не действуют в 1.5.3+",
+-    "ignored153Hint": "RustDesk 1.5.3 и новее не берут эти опции из стратегий: {{keys}}. Старые клиенты применяют их как раньше."
++    "ignored153_other": "{{count}} опции не действуют в 1.5.3+",
++    "ignored153Hint": "RustDesk 1.5.3 и новее не берут эти опции из стратегий: {{keys}}. Старые клиенты применяют их как раньше.",
++    "namePlaceholder": "например: офисный стандарт",
++    "copy": "(Копия)"
+   },
+ 

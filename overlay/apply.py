@@ -18,6 +18,30 @@ BASELINE = "v0.17.1 (4d17c84a629b308a25a4b634d88b63889687ea2c)"
 BASELINE_KEYS_SHA256 = "96a96bd136e1382f3afe3d80e55c35eac1deaa86f3f6f3bf6a6994e13ec43b13"
 LOCALES = "web/src/i18n/locales/"
 CODE = ("web/src/i18n/index.ts", "web/src/apidocs/page.ts")
+PATCH_CODE = CODE + (
+    "api/openapi.yaml",
+    "internal/adminapi/auth_email.go",
+    "internal/adminapi/auth_email_test.go",
+    "internal/adminapi/auth_security.go",
+    "internal/adminapi/auth_test.go",
+    "internal/db/db_test.go",
+    "internal/db/migrations/00024_locale_zh.sql",
+    "internal/db/migrations_pg/00024_locale_zh.sql",
+    "internal/mail/mail_test.go",
+    "internal/mail/templates.go",
+    "web/src/api/schema.d.ts",
+    LOCALES + "en.json",
+    LOCALES + "ru.json",
+    "web/src/mocks/data.ts",
+    "web/src/pages/EmailSettingsCard.tsx",
+    "web/src/pages/my/EmailSection.tsx",
+    "web/src/pages/server/Strategies.tsx",
+    "web/src/pages/webclient/WebClientPage.tsx",
+)
+NEW_PATCH_FILES = {
+    "internal/db/migrations/00024_locale_zh.sql",
+    "internal/db/migrations_pg/00024_locale_zh.sql",
+}
 TEST = "web/src/i18n/zh-overlay.test.tsx"
 PLURAL = re.compile(r"_(zero|one|two|few|many|other)$")
 VARIABLE = re.compile(r"\{\{([^{}]+)\}\}")
@@ -87,6 +111,15 @@ def render(english, chinese):
         for k in lookup[:-1]:
             node = node.setdefault(k, {})
         node[lookup[-1]] = zh[lookup]
+    # Preserve overlay-only keys used by dependency UI overrides and explicit
+    # fallback strings. They are absent from the upstream English catalog.
+    for key, text in zh.items():
+        if key in en:
+            continue
+        node = result
+        for k in key[:-1]:
+            node = node.setdefault(k, {})
+        node[key[-1]] = text
     return result, sorted(missing), len(en) - int(("language", "zh") in en), len(required)
 
 
@@ -103,23 +136,41 @@ def patched(original):
     # Never let Git discover the release checkout, its config, hooks or worktree path.
     with tempfile.TemporaryDirectory(prefix="rdpanel-patch-") as tmp:
         stage = Path(tmp).resolve()
-        for name in CODE:
+        for name in PATCH_CODE:
             p = stage / name
             p.parent.mkdir(parents=True, exist_ok=True)
-            p.write_bytes(original[name])
+            if original.get(name) is not None:
+                p.write_bytes(original[name])
         env = {"PATH": os.environ["PATH"], "HOME": str(stage), "LC_ALL": "C",
                "GIT_CONFIG_NOSYSTEM": "1", "GIT_CEILING_DIRECTORIES": str(stage.parent)}
 
-        def git(*flags):
-            return subprocess.run(["git", "apply", "--no-index", *flags, str(HERE / "patches/i18n.patch")],
+        def git_patch(patch, *flags):
+            return subprocess.run(["git", "apply", "--no-index", *flags, str(HERE / "patches" / patch)],
                                   cwd=stage, env=env, capture_output=True).returncode
 
-        forward, reverse = git("--check") == 0, git("--check", "--reverse") == 0
-        if forward == reverse:
+        i18n_forward = git_patch("i18n.patch", "--check") == 0
+        i18n_reverse = git_patch("i18n.patch", "--check", "--reverse") == 0
+        if i18n_forward == i18n_reverse:
             raise ValueError("incompatible or partially applied i18n patch")
-        if forward and git():
+        if i18n_forward and git_patch("i18n.patch"):
             raise ValueError("cannot apply i18n patch")
-        return {name: (stage / name).read_bytes() for name in CODE}, reverse
+
+        source_names = tuple(name for name in PATCH_CODE if name not in NEW_PATCH_FILES and name not in CODE)
+        source_present = any(original.get(name) is not None for name in source_names)
+        source_ready = all((stage / name).exists() for name in source_names)
+        if source_present and not source_ready:
+            raise ValueError("incompatible or partially applied source patch")
+        source_forward = source_reverse = False
+        if source_ready:
+            source_forward = git_patch("source.patch", "--check") == 0
+            source_reverse = git_patch("source.patch", "--check", "--reverse") == 0
+            if source_forward == source_reverse:
+                raise ValueError("incompatible or partially applied source patch")
+            if source_forward and git_patch("source.patch"):
+                raise ValueError("cannot apply source patch")
+        return ({name: (stage / name).read_bytes() for name in PATCH_CODE if (stage / name).exists()},
+                {"i18n_already": i18n_reverse, "source_available": source_ready,
+                 "source_already": source_reverse})
 
 
 def encode(obj):
@@ -138,32 +189,49 @@ def apply(source):
             raise ValueError("step summary must be a regular file outside the checkouts")
     names = (*CODE, LOCALES + "en.json", LOCALES + "ru.json", LOCALES + "zh.json", TEST)
     paths = {n: source_file(root, n) for n in names}
+    for n in PATCH_CODE:
+        if n not in paths and (root / n).parent.is_dir():
+            paths[n] = source_file(root, n)
+    for n in NEW_PATCH_FILES:
+        if n not in paths:
+            paths[n] = root / n
     original = {n: p.read_bytes() if p.exists() else None for n, p in paths.items()}
-    for n in names[:4]:
+    for n in (*CODE, LOCALES + "en.json", LOCALES + "ru.json"):
         if original[n] is None:
             raise ValueError(f"missing upstream file: {n}")
-    desired, already = patched(original)
-    en, ru = (json.loads(original[LOCALES + loc + ".json"], object_pairs_hook=members) for loc in ("en", "ru"))
+    source_available = all(original.get(n) is not None for n in PATCH_CODE if n not in NEW_PATCH_FILES)
+    patch_original = original if source_available else {n: original[n] for n in CODE}
+    desired, patch_state = patched(patch_original)
+    i18n_already = patch_state["i18n_already"]
+    complete = i18n_already and (patch_state["source_already"] if patch_state["source_available"] else True)
+    en_source = desired.get(LOCALES + "en.json", original[LOCALES + "en.json"])
+    en = json.loads(en_source, object_pairs_hook=members)
+    ru = json.loads(desired.get(LOCALES + "ru.json", original[LOCALES + "ru.json"]), object_pairs_hook=members)
     new_zh = json.loads((HERE / "zh.json").read_bytes(), object_pairs_hook=members)
     zh, missing, total, baseline = render(en, new_zh)
     desired[LOCALES + "zh.json"], desired[TEST] = encode(zh), (HERE / "tests/zh-overlay.test.tsx").read_bytes()
     for n in (LOCALES + "zh.json", TEST):
-        if (already and original[n] != desired[n]) or (not already and original[n] is not None):
+        if (complete and original[n] != desired[n]) or (not complete and original[n] is not None):
             raise ValueError(f"upstream conflict or partial overlay: {n}")
     for lang, catalog in (("en", en), ("ru", ru)):
         labels = catalog.get("language")
+        original_catalog = json.loads(original[LOCALES + lang + ".json"], object_pairs_hook=members)
+        original_labels = original_catalog.get("language")
         if not isinstance(labels, dict) or not {"en", "ru"}.issubset(labels):
             raise ValueError(f"incompatible {lang} language menu")
-        if (already and labels.get("zh") != "简体中文") or (not already and "zh" in labels):
+        if not complete and isinstance(original_labels, dict) and "zh" in original_labels:
             raise ValueError(f"upstream conflict or partial overlay: {lang}:language.zh")
-        if not already:
+        if complete and labels.get("zh") != "简体中文":
+            raise ValueError(f"upstream conflict or partial overlay: {lang}:language.zh")
+        if not complete and "zh" not in labels:
             labels["zh"] = "简体中文"
             desired[LOCALES + lang + ".json"] = encode(catalog)
 
     # Preflight is complete. Replace files rather than following hard links on writes.
-    if not already:
+    if not complete:
         for n, data in desired.items():
             target = paths[n]
+            target.parent.mkdir(parents=True, exist_ok=True)
             fd, tmp = tempfile.mkstemp(dir=target.parent)
             try:
                 with os.fdopen(fd, "wb") as f:
@@ -175,7 +243,7 @@ def apply(source):
     # JSON string quoting prevents a key from injecting a new log line or workflow command.
     lines = [f"Baseline: {BASELINE}; required Chinese keys: {baseline}",
              f"Upstream English leaves: {total}; translated: {total - len(missing)}; missing: {len(missing)}",
-             "Overlay: already applied" if already else "Overlay: applied"]
+             "Overlay: already applied" if complete else "Overlay: applied"]
     lines += ["English fallback: " + json.dumps(k, ensure_ascii=True) for k in missing]
     report = "\n".join(lines) + "\n"
     print(report, end="")

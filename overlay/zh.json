@@ -83,7 +83,12 @@
     "search": "搜索…",
     "typeToConfirm": "输入 {{text}} 以确认",
     "updatedCount_other": "已更新 {{count}} 项",
-    "yes": "是"
+    "yes": "是",
+    "note": "备注",
+    "enabled": "已启用",
+    "disabled": "已禁用",
+    "saving": "正在保存…",
+    "evaluating": "正在评估…"
   },
   "errors": {
     "generic": "发生错误，请重试。",
@@ -988,6 +993,30 @@
     "adminUrl": "面板（管理）URL",
     "notSet": "未设置",
     "fromConfig": "通过 {{env}} 设置",
+    "theme": {
+      "title": "颜色",
+      "hint": "面板、登录页面和共享页面对所有用户使用的配色。",
+      "preset": "预设",
+      "presets": {
+        "rustdesk": "RustDesk",
+        "shadcn": "中性黑"
+      },
+      "accent": "强调色",
+      "backgroundLight": "背景（浅色）",
+      "backgroundDark": "背景（深色）",
+      "pick": "选择颜色",
+      "reset": "使用预设颜色",
+      "colorInvalid": "请输入 #RRGGBB",
+      "previewNote": "修改会立即显示在此处；保存后其他用户才能看到。卡片、边框和侧边栏会跟随背景颜色。"
+    },
+    "onboarding": {
+      "title": "新手引导",
+      "hint": "每位用户首次登录后看到的简短面板导览。",
+      "enabled": "向新用户显示导览",
+      "enabledHint": "每位用户在每个浏览器中只显示一次，也可以从账户菜单重新打开。",
+      "showNow": "立即显示导览"
+    },
+    "mcp": "AI 代理（MCP 端点）",
     "serverConfig": "服务器配置",
     "loginBackoff": "登录失败（按 IP 和用户名统计）",
     "loginBackoffValue": "可尝试 {{free}} 次；之后延迟从 {{base}} 秒开始，每次加倍，最长 {{max}} 分钟",
@@ -1333,7 +1362,9 @@
       "hint": "显示在公共共享链接（/s/…）上的内容。仅支持纯文本。",
       "pageTitle": "页面标题",
       "description": "描述",
-      "descriptionHint": "显示在标题下方；留空则使用简短的默认文本。最多 500 个字符。"
+      "descriptionHint": "显示在标题下方；留空则使用简短的默认文本。最多 500 个字符。",
+      "enabled": "公共共享链接",
+      "enabledHint": "关闭后，所有 /s/… 链接均返回 404，且无法创建新链接。"
     },
     "public": {
       "defaultTitle": "连接到 {{host}}",
@@ -1685,7 +1716,8 @@
     },
     "whitelist": {
       "label": "IP 白名单",
-      "hint": "以逗号分隔允许连接到此设备的 IP 或 CIDR（留空表示任意 IP）。"
+      "hint": "以逗号分隔允许连接到此设备的 IP 或 CIDR（留空表示任意 IP）。",
+      "placeholder": "例如：123456789、987654321"
     },
     "features": {
       "keyboard": "远程键盘和鼠标",
@@ -1718,14 +1750,19 @@
     "templates": {
       "standard": "标准办公",
       "strict": "严格安全",
-      "server": "无人值守服务器"
+      "server": "无人值守服务器",
+      "standardNote": "适用于常规工作站的均衡策略：密码或点击确认，启用剪贴板和文件传输，禁止本地配置修改。",
+      "strictNote": "适用于敏感主机的严格策略：仅临时密码，禁用剪贴板和文件传输，断开连接时自动锁定屏幕。",
+      "serverNote": "适用于无人值守服务器的策略：仅永久密码，禁用音频，断开连接时锁定屏幕。"
     },
     "toasts": {
       "defaultSet": "默认策略已更新",
       "deleted": "策略已删除"
     },
     "ignored153_other": "有 {{count}} 个选项被 1.5.3+ 忽略",
-    "ignored153Hint": "RustDesk 1.5.3 及更高版本不会从策略中应用以下选项：{{keys}}。旧版客户端仍会应用这些选项。"
+    "ignored153Hint": "RustDesk 1.5.3 及更高版本不会从策略中应用以下选项：{{keys}}。旧版客户端仍会应用这些选项。",
+    "namePlaceholder": "例如：办公标准策略",
+    "copy": "（副本）"
   },
   "acl": {
     "title": "连接 ACL 与控制角色",
@@ -1844,7 +1881,8 @@
       "assertionFailed": "失败",
       "expected": "预期结果",
       "actual": "实际结果"
-    }
+    },
+    "roleName": "角色名称"
   },
   "webclient": {
     "title": "Web 远程桌面",
@@ -1884,6 +1922,347 @@
     "mode": {
       "files": "仅文件",
       "terminal": "终端"
+    },
+    "rdweb": {
+      "common": {
+        "back": "返回",
+        "cancel": "取消",
+        "close": "关闭",
+        "done": "完成",
+        "save": "保存",
+        "delete": "删除",
+        "refresh": "刷新",
+        "more": "更多操作"
+      },
+      "title": "Web 远程桌面",
+      "peerId": "远程 ID",
+      "connect": "连接",
+      "disconnect": "断开连接",
+      "reconnect": "重新连接",
+      "recent": "最近连接",
+      "formHint": "设备必须处于在线状态并允许传入连接。除非设备上有人接受请求，否则你需要输入设备密码。",
+      "unsupportedTitle": "浏览器不受支持",
+      "unsupportedDesc": "此浏览器无法使用 WebCodecs 解码视频。请使用最新版 Chrome、Edge、Safari（17+）或 Firefox（130+）。",
+      "ctrlAltDel": "发送 Ctrl+Alt+Del",
+      "lockScreen": "锁定屏幕",
+      "refresh": "刷新画面",
+      "sendClipboard": "发送文本到剪贴板",
+      "sendClipboardDesc": "将文本放入远程设备的剪贴板，可在远程设备上按 Ctrl+V 粘贴。",
+      "clipboardSent": "已发送到远程剪贴板",
+      "clipboardReceived": "远程剪贴板已改变",
+      "copy": "复制",
+      "typeText": "输入文本",
+      "typeTextDesc": "像使用键盘一样，将文本输入到远程设备。",
+      "type": "输入",
+      "chat": "聊天消息",
+      "chatDesc": "向远程用户显示一条消息。",
+      "chatFromRemote": "来自远程用户的消息",
+      "send": "发送",
+      "enableSound": "启用声音",
+      "audioBlocked": "浏览器阻止了声音播放——请点击屏幕或声音按钮",
+      "screenshot": "保存屏幕截图",
+      "forgetPassword": "忘记已保存的密码",
+      "passwordCleared": "已移除保存的密码",
+      "restartRemote": "重启远程设备",
+      "restartConfirm": "远程设备将重启，当前会话也会结束。",
+      "fullscreen": "全屏",
+      "exitFullscreen": "退出全屏",
+      "cancelled": "已取消",
+      "passwordRequired": "需要密码",
+      "passwordDesc": "请输入远程设备的密码。",
+      "waitingForApproval": "正在等待远程用户接受连接。你也可以输入密码。",
+      "passwordPlaceholder": "远程设备密码",
+      "wrongPassword": "密码错误，请重试。",
+      "requestApproval": "请求批准",
+      "requestApprovalHint": "不使用任何密码（包括已保存或输入的密码）连接，并等待远程用户接受请求。仅当设备允许点击批准时有效。",
+      "approvalWaiting": "正在等待远程用户接受连接…",
+      "rememberPassword": "记住密码",
+      "twoFactorTitle": "双重身份验证码",
+      "twoFactorDesc": "远程设备要求输入身份验证器中的双重身份验证码。",
+      "twoFactorWrong": "验证码错误，请重试。",
+      "verify": "验证",
+      "state": {
+        "idle": "正在启动…",
+        "rendezvous": "正在联系服务器…",
+        "relay": "正在通过中继连接…",
+        "handshake": "正在建立安全连接…",
+        "login": "正在登录…",
+        "connected": "已连接",
+        "closed": "已断开"
+      },
+      "stats": {
+        "delay": "延迟",
+        "target": "目标"
+      },
+      "defaults": {
+        "title": "默认连接设置",
+        "desc": "用于没有独立设置的设备。会话中修改的设置会保存到该设备。",
+        "reset": "全部重置"
+      },
+      "settings": {
+        "deviceOwn": "此设备有自己的设置；在此处的修改会保存到该设备。",
+        "deviceDefaults": "此设备使用默认设置；在此处的修改会保存到该设备。",
+        "resetToDefaults": "恢复默认设置",
+        "title": "会话设置",
+        "desc": "本次会话的显示和控制设置。",
+        "display": "显示",
+        "monitor": "显示器",
+        "viewStyle": "视图",
+        "quality": "图像质量",
+        "customQuality": "画质",
+        "customFps": "帧率",
+        "codec": "编码器",
+        "resolution": "远程分辨率",
+        "resolutionCurrent": "保持当前设置",
+        "resolutionOriginal": "原始分辨率",
+        "trueColor": "真彩色（4:4:4）",
+        "trueColorUnavailable": "此设备或浏览器不支持",
+        "showRemoteCursor": "显示远程光标",
+        "zoomCursor": "随视图缩放光标",
+        "followRemoteCursor": "跟随远程光标",
+        "followRemoteWindow": "跟随远程窗口焦点",
+        "showStats": "显示质量监视器",
+        "control": "控制",
+        "inputMode": "指针输入",
+        "keyboardMode": "键盘模式",
+        "swapCtrlMeta": "交换 Ctrl 和 Cmd/Win",
+        "viewOnly": "仅查看",
+        "mute": "静音",
+        "disableClipboard": "禁用剪贴板",
+        "lockAfterSession": "会话结束后锁定屏幕",
+        "privacyMode": "隐私模式",
+        "blockInput": "阻止用户输入"
+      },
+      "view": {
+        "fit": "适应窗口",
+        "original": "原始大小（1:1）",
+        "stretch": "拉伸"
+      },
+      "quality": {
+        "best": "高画质",
+        "balanced": "均衡",
+        "low": "优化响应速度",
+        "custom": "自定义"
+      },
+      "codec": {
+        "auto": "自动"
+      },
+      "input": {
+        "mouse": "鼠标",
+        "trackpad": "触控板",
+        "touch": "触摸",
+        "trackpadHint": "拖动移动指针，点击执行单击，双击并拖动执行拖拽，长按或双指点击执行右键，双指滚动，捏合缩放。",
+        "touchHint": "点击触摸位置执行单击，拖动执行拖拽，长按执行右键，双指滚动，捏合缩放。"
+      },
+      "keyboard": {
+        "show": "键盘",
+        "map": "映射（物理按键）",
+        "translate": "转换（本地键盘布局）",
+        "legacy": "旧版"
+      },
+      "keys": {
+        "bar": "额外按键",
+        "more": "更多按键",
+        "less": "较少按键",
+        "hide": "向下滑动以隐藏按键",
+        "show": "显示额外按键",
+        "ControlLeft": "Ctrl",
+        "AltLeft": "Alt",
+        "MetaLeft": "Win",
+        "ShiftLeft": "Shift"
+      },
+      "errors": {
+        "offline": "设备已离线。",
+        "not-found": "服务器上没有注册此 ID 的设备。",
+        "key-mismatch": "服务器密钥不匹配，请让管理员检查服务器配置。",
+        "login-required": "服务器要求客户端登录，但未接受访问令牌。",
+        "timeout": "设备未及时响应。请检查设备是否在线并允许传入连接。",
+        "network": "网络错误：{{detail}}",
+        "unreachable": "网络错误：{{detail}}。浏览器只能通过 HTTPS 访问服务器，服务器域名（带有效证书）必须提供 /ws/id 和 /ws/relay。IP 地址或 RustDesk 端口（21116、21117）无法用于此连接。",
+        "handshake": "无法验证设备，因此连接被拒绝（{{detail}}）。",
+        "unverified-peer": "服务器未确认此设备的密钥，因此连接被拒绝。",
+        "refused": "连接被拒绝：{{detail}}",
+        "approval-unavailable": "设备不接受无密码连接请求，因此无法请求批准。请重新连接并输入密码。",
+        "approval-timeout": "设备上的用户未及时接受连接。",
+        "approval-ended": "等待远程用户接受时连接已关闭（{{detail}}）。",
+        "approval-declined": "远程用户未接受连接（{{detail}}）。",
+        "os-login": "设备不接受该 Windows 账户（{{detail}}）。账户必须是此计算机的本地或域管理员账户；Microsoft 账户不可用。多次尝试后会暂时拒绝连接。",
+        "service-mismatch": "这些 Shell 属于另一种会话：管理员 Shell 需要管理员凭据，普通 Shell 必须在不提供管理员凭据的情况下打开（{{detail}}）。"
+      },
+      "toolbar": {
+        "connection": "连接详情",
+        "show": "显示工具栏",
+        "drag": "拖动移动",
+        "more": "更多",
+        "customize": "自定义工具栏",
+        "customizeDesc": "选择要保留在工具栏上的按钮，其余按钮会放入“更多”菜单。",
+        "pin": "保持工具栏展开",
+        "unpin": "自动隐藏工具栏",
+        "back": "离开会话",
+        "reset": "重置",
+        "nextDisplay": "下一个显示器（{{n}} / {{total}}）",
+        "display": "显示器（{{n}} / {{total}}）",
+        "displayPick": "选择要查看的显示器。"
+      },
+      "info": {
+        "title": "连接",
+        "desc": "Web 客户端始终通过中继连接。",
+        "device": "设备",
+        "route": "路由",
+        "relayTls": "中继，使用 TLS 的 WebSocket",
+        "relayPlain": "中继，不使用 TLS 的 WebSocket",
+        "relay": "中继服务器",
+        "idServer": "ID 服务器",
+        "encryption": "加密",
+        "e2e": "与设备端到端加密（服务器已确认设备密钥）",
+        "video": "视频",
+        "delay": "延迟"
+      },
+      "terminal": {
+        "title": "终端",
+        "connecting": "正在打开终端…",
+        "passwordDesc": "请输入设备密码以打开终端。",
+        "ended": "终端会话已结束：{{reason}}",
+        "keys": "额外按键",
+        "keysMore": "更多按键",
+        "keysLess": "较少按键",
+        "keysHide": "向下滑动以隐藏按键",
+        "keysShow": "显示额外按键",
+        "selection": "选择",
+        "copy": "复制",
+        "paste": "粘贴",
+        "selectAll": "全选",
+        "copied": "已复制",
+        "instantInput": "边输入边发送字符",
+        "instantInputHint": "手机键盘通常会等到空格或选择候选词后才提交单词；启用此项会立即发送每个字符，使 Shell 在输入时高亮并补全。如果键盘行为异常，请关闭此项。",
+        "tab": "Shell {{n}}",
+        "tabs": "终端",
+        "newTab": "新建终端",
+        "closeTab": "关闭终端",
+        "exited": "进程已退出，退出码为 {{code}}",
+        "reconnecting": "正在重新连接到相同的 Shell…",
+        "persistent": "断开连接后保留 Shell",
+        "persistentHint": "连接断开时设备会继续运行 Shell；重新连接或重新加载页面即可恢复，并保留最近输出。返回操作会关闭 Shell。下次连接时生效。",
+        "admin": "以管理员身份打开",
+        "adminDesc": "仅适用于 Windows。Shell 将使用设备自己的账户运行，而不是当前登录用户的账户。",
+        "adminWarning": "设备会自行验证这些凭据，并拒绝非管理员账户。尝试次数受限且会被记录，设备前的用户也会看到该连接。密码只保存在此页面的内存中，绝不会存储；重新加载页面后重新连接需要再次输入。",
+        "adminUser": "Windows 用户名",
+        "adminPassword": "Windows 密码",
+        "adminOpen": "打开",
+        "adminBadge": "管理员",
+        "adminBadgeHint": "此会话的 Shell 使用设备自己的账户运行。",
+        "images": "绘制内联图像",
+        "imagesHint": "支持 SIXEL 和 iTerm 协议，timg、chafa 及部分绘图工具会输出这些协议。下次连接时生效，并会获取解码器。Windows 设备不支持：其伪控制台会在序列离开设备前将其丢弃。",
+        "osc52": "允许设备上的程序复制到我的剪贴板",
+        "osc52Hint": "支持 tmux 和 vim 通过 SSH 使用的 OSC 52。Shell 中运行的任何程序都可以替换你的剪贴板内容，因此只应对信任的设备启用。程序无法读取你的剪贴板，超过 16 MiB 的文本会被忽略。",
+        "keepAlive": "保持空闲会话打开",
+        "keepAliveHint": "在没有输入或输出时每 10 秒探测一次连接。中继会丢弃没有流量的连接（通常为 30 秒后），这会导致闲置终端结束。下次连接时生效。",
+        "search": "搜索",
+        "searchPrev": "上一个匹配项（Shift+Enter）",
+        "searchNext": "下一个匹配项（Enter）",
+        "copyOnSelect": "选中文本时复制",
+        "rightClickPaste": "右键复制选区或粘贴",
+        "keysHint": "Shift+Enter：换行。Ctrl/Cmd + = - 0 或捏合：调整字体大小。点击链接即可打开。",
+        "saved": {
+          "title": "此设备上的 Shell",
+          "desc": "你离开后这些 Shell 仍在运行。可以返回它们或启动新终端。",
+          "item": "{{count}} 个标签页",
+          "when": "最后使用于 {{time}}",
+          "restore": "返回",
+          "close": "关闭",
+          "closeHint": "结束设备上的这些 Shell",
+          "new": "新建终端"
+        },
+        "optionAsAlt": "Option 作为 Alt 使用",
+        "optionAsAltHint": "Option+M 会向 Shell 发送 Alt+M（符合命令行工具的预期）。关闭后，Option 会输入特殊字符。",
+        "toBottom": "滚动到底部（Shift+End）",
+        "settings": "终端设置",
+        "settingsDesc": "保存在此浏览器中。",
+        "fontFamily": "字体",
+        "fontFamilyHint": "此计算机上已安装的字体，例如用于显示提示图标的 Nerd Font。留空则使用系统等宽字体。",
+        "fontSize": "字号",
+        "nerdSymbols": "内置 Nerd Font 图标",
+        "nerdSymbolsHint": "使用任意字体显示 oh-my-posh 或 starship 等提示中的图标（首次加载约 1.6 MB）。"
+      },
+      "files": {
+        "title": "文件",
+        "up": "上级目录",
+        "home": "主目录",
+        "drives": "驱动器",
+        "path": "路径",
+        "showHidden": "显示隐藏文件",
+        "newFolder": "新建文件夹",
+        "uploadFiles": "上传文件",
+        "uploadFolder": "上传文件夹",
+        "selected_one": "已选择 {{count}} 项",
+        "selected_other": "已选择 {{count}} 项",
+        "download": "下载",
+        "rename": "重命名",
+        "name": "名称",
+        "nameHint": "请输入不含斜杠的名称。",
+        "empty": "此文件夹为空。将文件拖到此处即可上传。",
+        "transfers": "传输",
+        "clearFinished": "清除已完成项",
+        "status": {
+          "done": "完成",
+          "failed": "失败",
+          "cancelled": "已取消"
+        },
+        "deleteTitle_one": "删除 {{count}} 项？",
+        "deleteTitle_other": "删除 {{count}} 项？",
+        "conflictTitle": "文件已存在",
+        "conflictDesc": "设备上已存在 {{name}}（{{remote}}；正在上传 {{local}}）。",
+        "conflict": {
+          "skip": "跳过",
+          "skipAll": "全部跳过",
+          "overwrite": "替换",
+          "overwriteAll": "全部替换"
+        },
+        "passwordDesc": "文件传输会打开独立连接，请输入设备密码。",
+        "nFiles_one": "{{count}} 个文件",
+        "nFiles_other": "{{count}} 个文件",
+        "state": {
+          "idle": "未连接",
+          "connecting": "正在连接…",
+          "password": "需要密码",
+          "twoFactor": "需要双重身份验证码",
+          "waiting": "正在等待远程用户接受",
+          "ready": "已连接",
+          "error": "无法打开文件传输"
+        },
+        "errors": {
+          "not-found": "设备上找不到该项目。",
+          "permission-denied": "此设备不允许访问文件。",
+          "exists": "同名文件或文件夹已存在。",
+          "not-empty": "文件夹不为空。",
+          "invalid-name": "此名称不可用。",
+          "overflow": "下载速度超过保存速度，传输已停止。",
+          "too-large": "文件过大，无法通过此方式下载；请使用支持保存到文件夹的浏览器（Chrome、Edge）。",
+          "timeout": "设备未及时响应。"
+        },
+        "local": {
+          "toggle": "本地文件夹",
+          "title": "我的计算机",
+          "remote": "设备",
+          "choose": "选择文件夹",
+          "reconnect": "重新连接文件夹",
+          "intro": "选择此计算机上的文件夹，在本地与设备之间复制文件。",
+          "promptDesc": "请再次允许访问“{{name}}”，以继续使用该文件夹。",
+          "empty": "此文件夹为空。将设备上的文件拖到此处即可下载。",
+          "upload": "上传到远程设备",
+          "download": "下载到本地文件夹",
+          "conflictDesc": "本地文件夹中已存在 {{name}}（{{local}}；正在下载 {{remote}}）。",
+          "errors": {
+            "denied": "无法访问本地文件夹。",
+            "gone": "本地文件夹不再可用，可能已被移动或删除。",
+            "noSpace": "此计算机上的空间不足。",
+            "typeMismatch": "同名文件夹阻挡了此操作。",
+            "failed": "无法打开本地文件夹。"
+          }
+        }
+      },
+      "rememberHint": "以加盐哈希保存在此浏览器中，绝不会保存密码本身。",
+      "rememberAccountFailed": "无法更新保存的密码"
     }
   },
   "install": {
@@ -1952,6 +2331,92 @@
       "github": "在 GitHub 上比较",
       "verify": "校验下载的文件",
       "linux": "上方命令会在安装前将 SHA-256 与 GitHub 上的值进行比较。"
+    },
+    "oneLine": {
+      "title": "一键安装",
+      "powershell": "Windows、PowerShell",
+      "cmd": "Windows、命令提示符或 .bat 文件",
+      "unix": "Linux 和 macOS、终端",
+      "hint": "设备缺少 RustDesk 时安装，并将其指向此服务器。Windows 需要管理员权限，Linux 和 macOS 需要 sudo。链接有效期间均可使用。",
+      "hintWindows": "设备缺少 RustDesk 时安装，并将其指向此服务器。Windows 需要管理员权限。",
+      "hintUnix": "设备缺少 RustDesk 时安装（apt、dnf、yum 或 zypper；macOS 使用 .dmg），并将其指向此服务器。需要输入 sudo 密码。",
+      "offAdmin": "一键安装命令（irm … | iex、curl … | sh）当前已关闭。",
+      "openSettings": "前往“设置 → 品牌”开启",
+      "settingsTitle": "一键安装",
+      "settingsHint": "提供 {{host}}/install.ps1 和 /install.sh，让任何人都能从“安装客户端”页面使用一条命令配置客户端。",
+      "settingsSwitch": "公共安装命令",
+      "settingsSwitchHint": "无需会话的固定地址：知道地址的人都能获得已配置为连接此服务器的客户端（仅包含客户端本来就会了解的信息：主机地址和公钥）。不能按人员撤销；如需按人员控制，请使用共享链接。关闭时返回 404。"
     }
+  },
+  "onboarding": {
+    "menu": "面板导览",
+    "progress": "第 {{n}} 步，共 {{total}} 步",
+    "skip": "跳过",
+    "back": "返回",
+    "next": "下一步",
+    "done": "开始使用",
+    "steps": {
+      "welcome": {
+        "title": "欢迎使用 {{title}}，{{name}}",
+        "body": "这里集中管理你的 RustDesk 设备、地址簿和访问权限。几步即可了解各项功能的位置，整个过程不到一分钟。"
+      },
+      "install": {
+        "title": "安装客户端",
+        "body": "下载已指向此服务器的 RustDesk，或复制一条一键安装命令。使用面板账户登录客户端即可获得地址簿。",
+        "open": "打开“安装客户端”"
+      },
+      "devices": {
+        "title": "设备和地址簿",
+        "body": "你登录过的设备会显示在“我的设备”中。地址簿保存你要连接的计算机，也可以与同事共享。",
+        "open": "打开地址簿"
+      },
+      "tokens": {
+        "title": "API 令牌和 AI 代理",
+        "body": "你可以在个人资料中创建供脚本使用的个人 API 令牌，也可以通过 MCP 连接 Claude 等 AI 代理。代理只能使用你的权限。",
+        "open": "打开个人资料"
+      },
+      "people": {
+        "title": "用户和分组",
+        "body": "创建账户、通过电子邮件邀请用户，或通过 LDAP 和单点登录引入用户。分组决定谁能看到哪些设备。",
+        "open": "打开用户"
+      },
+      "acl": {
+        "title": "访问控制",
+        "body": "规则决定谁可以连接到谁以及拥有何种权限。启用规则前，可以先测试一组用户和设备。",
+        "open": "打开访问控制"
+      },
+      "server": {
+        "title": "服务器",
+        "body": "这里显示 hbbs 和 hbbr 状态、公钥、中继、日志和控制台。客户端需要从这里获取 ID 服务器地址和公钥。",
+        "open": "打开服务器"
+      },
+      "agents": {
+        "title": "自动化和 AI 代理",
+        "body": "个人 API 令牌可驱动脚本和 MCP 服务器：Claude Code 或 Claude Desktop 可以回答有关设备、用户和日志的问题。你可以从账户菜单重新播放此导览。",
+        "open": "创建 API 令牌"
+      }
+    }
+  },
+  "mcpConnect": {
+    "title": "连接 AI 代理（MCP）",
+    "hint": "Claude Code、Claude Desktop 和其他 MCP 客户端可以回答有关面板的问题，并在你允许时修改设置。它们使用 API 令牌和你的权限，权限不会更多。",
+    "endpoint": "面板中的 MCP 端点：",
+    "modes": {
+      "off": "关闭",
+      "read": "只读",
+      "write": "读写",
+      "dangerous": "全部权限，包括删除"
+    },
+    "offHint": "管理员通过服务器上的 RDPANEL_MCP 开启此功能。下面的本地方式无需开启该端点也能使用。",
+    "how": "连接方式",
+    "http": "通过 HTTP",
+    "local": "本地命令",
+    "recommended": "最简单",
+    "httpHint": "将 rdp_… 替换为上方列表中的令牌。“只读”令牌只能使用读取工具。",
+    "httpOff": "面板的 MCP 端点已关闭。管理员可以在服务器环境中设置 <code>RDPANEL_MCP=read</code>（或 <code>write</code>、<code>dangerous</code>）开启。",
+    "localHint": "在你的计算机上运行 rdpanel 二进制文件，它会访问此面板的 API。要允许代理修改设置，请在“rdpanel mcp”后添加 --allow-write。",
+    "installBinary": "获取二进制文件（Go 1.26+）",
+    "desktop": "Claude Desktop：设置 → 开发者 → 编辑配置",
+    "tokenNote": "在上方创建令牌，并将其粘贴到 rdp_… 的位置。令牌只显示一次；可在此处撤销令牌以切断代理访问。"
   }
 }
