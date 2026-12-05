@@ -2419,6 +2419,9 @@
     "httpHint": "将 rdp_… 替换为上方列表中的令牌。“只读”令牌只能使用读取工具。",
     "httpOff": "面板的 MCP 端点已关闭。管理员可以在服务器环境中设置 <code>RDPANEL_MCP=read</code>（或 <code>write</code>、<code>dangerous</code>）开启。",
     "localHint": "在你的计算机上运行 rdpanel 二进制文件，它会访问此面板的 API。要允许代理修改设置，请在“rdpanel mcp”后添加 --allow-write。",
+    "token": {
+      "hint": "名为“MCP agent <date>”的个人 API 令牌，有效期按您的设置，会自动填入下面的命令。"
+    },
     "installBinary": "获取二进制文件（Go 1.26+）",
     "desktop": "Claude Desktop：设置 → 开发者 → 编辑配置",
     "tokenNote": "在上方创建令牌，并将其粘贴到 rdp_… 的位置。令牌只显示一次；可在此处撤销令牌以切断代理访问。"
