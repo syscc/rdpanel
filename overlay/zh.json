@@ -1,4 +1,8 @@
 {
+  "meta": {
+    "name": "简体中文",
+    "htmlLang": "zh-Hans"
+  },
   "app": {
     "title": "RD Panel",
     "skipToContent": "跳转到正文"
